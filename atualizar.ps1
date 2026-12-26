@@ -36,8 +36,8 @@ function Ler-Jogo($liga, $ev) {
     $bt = $m.boxscore.teams | Where-Object { [string]$_.team.id -eq [string]$c.team.id } | Select-Object -First 1
     $st = $bt.statistics
     $fin = Stat $st "totalShots"; $alvo = Stat $st "shotsOnTarget"; $esc = Stat $st "wonCorners"
-    $ama = Stat $st "yellowCards"; $ver = Stat $st "redCards"
-    if ($null -eq $fin -or $null -eq $esc -or $null -eq $ama) { return $null }
+    $ama = Stat $st "yellowCards"; $ver = Stat $st "redCards"; $fal = Stat $st "foulsCommitted"
+    if ($null -eq $fin -or $null -eq $esc -or $null -eq $ama -or $null -eq $fal) { return $null }
     $jogadores = @()
     $r = $m.rosters | Where-Object { [string]$_.team.id -eq [string]$c.team.id } | Select-Object -First 1
     foreach ($p in $r.roster) {
@@ -46,7 +46,7 @@ function Ler-Jogo($liga, $ev) {
         FIN = (Stat $p.stats "totalShots"); ALVO = (Stat $p.stats "shotsOnTarget"); CART = ((Stat $p.stats "yellowCards") + (Stat $p.stats "redCards")) }
     }
     $jogo[$lado] = [ordered]@{ id = [string]$c.team.id; nome = $c.team.displayName; sigla = $c.team.abbreviation
-      FIN = $fin; ALVO = $alvo; ESC = $esc; CART = ($ama + $ver); j = $jogadores }
+      FIN = $fin; ALVO = $alvo; ESC = $esc; CART = ($ama + $ver); FAL = $fal; j = $jogadores }
   }
   # jogo sem estatistica preenchida
   if ($jogo.home.FIN + $jogo.away.FIN -eq 0) { return $null }
@@ -109,7 +109,7 @@ foreach ($g in ($hist.Values | Sort-Object { $_.ts })) {
     if (-not $times.ContainsKey($eu.id)) { $times[$eu.id] = [ordered]@{ nome = $eu.nome; liga = $g.liga; jogos = [Collections.ArrayList]@(); elenco = [ordered]@{} } }
     $t = $times[$eu.id]
     [void]$t.jogos.Add([ordered]@{ d = $data; adv = $outro.sigla; advId = $outro.id; casa = [int]($lado -eq "home")
-      FIN = $eu.FIN; ALVO = $eu.ALVO; ESC = $eu.ESC; CART = $eu.CART; cFIN = $outro.FIN; cALVO = $outro.ALVO; cESC = $outro.ESC; cCART = $outro.CART })
+      FIN = $eu.FIN; ALVO = $eu.ALVO; ESC = $eu.ESC; CART = $eu.CART; FAL = $eu.FAL; cFAL = $outro.FAL; cFIN = $outro.FIN; cALVO = $outro.ALVO; cESC = $outro.ESC; cCART = $outro.CART })
     foreach ($a in $eu.j) {
       if (-not $t.elenco.Contains($a.id)) { $t.elenco[$a.id] = [ordered]@{ nome = $a.nome; pos = ""; jogos = [Collections.ArrayList]@() } }
       $x = $t.elenco[$a.id]
@@ -123,7 +123,7 @@ $medias = [ordered]@{}
 foreach ($liga in $LIGAS.Keys) {
   $gs = @($hist.Values | Where-Object { $_.liga -eq $liga })
   $o = [ordered]@{ nome = $LIGAS[$liga]; n = $gs.Count }
-  foreach ($k in "FIN", "ALVO", "ESC", "CART") {
+  foreach ($k in "FIN", "ALVO", "ESC", "CART", "FAL") {
     if ($gs.Count) {
       $h = ($gs | ForEach-Object { $_.home[$k] } | Measure-Object -Average).Average
       $a = ($gs | ForEach-Object { $_.away[$k] } | Measure-Object -Average).Average

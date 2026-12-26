@@ -2,8 +2,8 @@
 import json, math, pathlib, itertools, re
 H = json.loads((pathlib.Path(__file__).parent / "historico.json").read_text(encoding="utf-8"))
 jogos = sorted(H.values(), key=lambda g: g["ts"])
-MK = {"FIN": [8.5, 10.5, 12.5, 14.5], "ALVO": [2.5, 3.5, 4.5, 5.5], "ESC": [2.5, 3.5, 4.5, 6.5], "CART": [0.5, 1.5, 2.5, 3.5]}
-TOT = {"FIN": [20.5, 23.5, 26.5], "ALVO": [6.5, 8.5, 10.5], "ESC": [7.5, 9.5, 11.5], "CART": [2.5, 3.5, 4.5]}
+MK = {"FIN": [8.5, 10.5, 12.5, 14.5], "ALVO": [2.5, 3.5, 4.5, 5.5], "ESC": [2.5, 3.5, 4.5, 6.5], "CART": [0.5, 1.5, 2.5, 3.5], "FAL": [8.5, 10.5, 12.5, 14.5]}
+TOT = {"FIN": [20.5, 23.5, 26.5], "ALVO": [6.5, 8.5, 10.5], "ESC": [7.5, 9.5, 11.5], "CART": [2.5, 3.5, 4.5], "FAL": [20.5, 23.5, 26.5]}
 
 def acum(k, mu, v):
     if k < 0: return 0.0

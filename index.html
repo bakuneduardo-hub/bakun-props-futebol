@@ -18,7 +18,7 @@ h1 span{color:var(--acc)}
 label{font-size:12px;color:var(--mut);display:block;margin:12px 0 6px}
 select,input{width:100%;background:var(--card);color:var(--txt);border:1px solid var(--line);border-radius:10px;padding:12px;font-size:16px}
 .tabs{display:flex;gap:6px;flex-wrap:wrap}
-.tab{flex:1 1 22%;background:var(--card);border:1px solid var(--line);color:var(--mut);padding:10px 0;border-radius:10px;font-size:13px;font-weight:600;cursor:pointer}
+.tab{flex:1 1 18%;background:var(--card);border:1px solid var(--line);color:var(--mut);padding:10px 0;border-radius:10px;font-size:13px;font-weight:600;cursor:pointer}
 .tab.on{background:var(--acc);color:#000;border-color:var(--acc)}
 .lineRow{display:flex;gap:8px;align-items:center}
 .lineRow button{width:48px;height:46px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--txt);font-size:22px;cursor:pointer}
@@ -63,16 +63,16 @@ select,input{width:100%;background:var(--card);color:var(--txt);border:1px solid
 </div>
 <div class="cards" id="cards"></div>
 <div id="charts"></div>
-<div class="foot">Temporada atual das ligas (copas não contam). Cartões = amarelos + vermelhos. O árbitro não entra na conta.<br>Frequência passada não garante resultado futuro. Ferramenta de análise, não é recomendação de aposta.</div>
+<div class="foot">Temporada atual das ligas (copas não contam). Cartões = amarelos + vermelhos. Faltas = faltas cometidas. O árbitro não entra na conta.<br>Frequência passada não garante resultado futuro. Ferramenta de análise, não é recomendação de aposta.</div>
 
 <script>document.write('<script src="data.js?t=' + Date.now() + '"><\/script>');</script>
 <script>
 const D = window.BAKUN;
 if (!D) { document.body.innerHTML = '<p style="padding:20px">Sem dados ainda. Aguarde a próxima atualização automática.</p>'; throw new Error("sem dados"); }
-const NAMES = {FIN:"Finalizações",ALVO:"No alvo",ESC:"Escanteios",CART:"Cartões"};
+const NAMES = {FIN:"Finalizações",ALVO:"No alvo",ESC:"Escanteios",CART:"Cartões",FAL:"Faltas"};
 // pesos escolhidos no teste com os jogos já disputados (testar_modelo.py):
 // adv = quanto pesa o que o adversário cede; mando = casa/fora; k = puxão para a média da liga (em jogos)
-const CFG = {FIN:{adv:0.5,mando:1,k:6},ALVO:{adv:0.5,mando:1,k:12},ESC:{adv:0.5,mando:1,k:12},CART:{adv:0.25,mando:1,k:12}};
+const CFG = {FIN:{adv:0.5,mando:1,k:6},ALVO:{adv:0.5,mando:1,k:12},ESC:{adv:0.5,mando:1,k:12},CART:{adv:0.25,mando:1,k:12},FAL:{adv:0.5,mando:0.5,k:12}};
 // jogador: peso do adversário e puxão para a média da posição (em jogos)
 const JOG = {FIN:{adv:0.5,k:5},ALVO:{adv:0.5,k:5},CART:{adv:0.5,k:20}};
 const PESO10 = 0.3;
@@ -152,7 +152,7 @@ function fillQuem() {
   $("who").innerHTML = `<option value="jogo">Jogo inteiro (os dois times)</option><option value="tm:casa">${g.casaNome} (mandante)</option><option value="tm:fora">${g.foraNome} (visitante)</option>` + grupo(g.casa, "casa") + grupo(g.fora, "fora");
   novo();
 }
-const mercados = a => a.tipo === "pl" ? ["FIN", "ALVO", "CART"] : ["FIN", "ALVO", "ESC", "CART"];
+const mercados = a => a.tipo === "pl" ? ["FIN", "ALVO", "CART"] : ["FIN", "ALVO", "ESC", "CART", "FAL"];
 // jogador: conta os jogos como titular; com menos de 3, todas as aparições
 function base(p) { const t = p.jogos.filter(x => x.tit); return t.length >= 3 ? { g: t, titular: true } : { g: p.jogos, titular: false }; }
 function series(a) {
@@ -197,7 +197,7 @@ function render() {
   const passou = s => { const v = s.j.map(s.f); return `<div class="c${ss.length === 1 ? " full" : ""}"><small>${s.nome}</small><b>${v.filter(x => x > line).length}/${v.length} acima</b><em>média ${f1(avg(v))} · mín ${Math.min(...v)} · máx ${Math.max(...v)}</em></div>`; };
   $("cards").innerHTML = `
    <div class="c big"><div><small>Over ${f1(line)} · chance ${f1(c.over * 100)}%</small><b>${odd(c.over, c.under)}</b></div><div><small>Under ${f1(line)} · chance ${f1(c.under * 100)}%</small><b>${odd(c.under, c.over)}</b></div></div>
-   <div class="c full"><em>Odd justa (sem margem da casa) · ${NAMES[stat]} · valor esperado ${f1(mu)}${c.push ? ` · devolução ${f1(c.push * 100)}%` : ""}<br>${nota}</em></div>` + ss.map(passou).join("");
+   <div class="c full"><em>Odd justa (sem margem da casa) · ${NAMES[stat]} · valor esperado ${f1(mu)}${c.push > 0.0005 ? ` · devolução ${f1(c.push * 100)}%` : ""}<br>${nota}</em></div>` + ss.map(passou).join("");
   $("charts").innerHTML = ss.map(s => {
     const v = s.j.map(s.f), top = Math.max(...v, line) * 1.2 || 1;
     return `<div class="chart"><h2>${s.nome}</h2><div class="plot">` + v.map(x => `<div class="col"><div class="val">${x}</div><div class="bar" style="height:${x / top * 84}%;background:${x > line ? "var(--ok)" : x < line ? "var(--bad)" : "#64748b"}"></div></div>`).join("") +
