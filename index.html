@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0b0f14">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Bakun Futebol">
+<title>Bakun Props Futebol</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+:root{--bg:#0b0f14;--card:#141b24;--line:#223041;--txt:#e8eef5;--mut:#8a9bb0;--ok:#22c55e;--bad:#ef4444;--acc:#f59e0b}
+body{background:var(--bg);color:var(--txt);font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;padding:16px;max-width:640px;margin:0 auto}
+h1{font-size:22px;letter-spacing:.5px}
+h1 span{color:var(--acc)}
+.src{background:#0f2133;border:1px solid #1f4a73;color:#7dc3ff;font-size:13px;padding:8px 10px;border-radius:8px;margin:10px 0 14px;line-height:1.5}
+label{font-size:12px;color:var(--mut);display:block;margin:12px 0 6px}
+select,input{width:100%;background:var(--card);color:var(--txt);border:1px solid var(--line);border-radius:10px;padding:12px;font-size:16px}
+.tabs{display:flex;gap:6px;flex-wrap:wrap}
+.tab{flex:1 1 22%;background:var(--card);border:1px solid var(--line);color:var(--mut);padding:10px 0;border-radius:10px;font-size:13px;font-weight:600;cursor:pointer}
+.tab.on{background:var(--acc);color:#000;border-color:var(--acc)}
+.lineRow{display:flex;gap:8px;align-items:center}
+.lineRow button{width:48px;height:46px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--txt);font-size:22px;cursor:pointer}
+.lineRow input{text-align:center;font-weight:700;font-size:20px}
+.cards{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:16px 0}
+.c{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px}
+.c small{color:var(--mut);font-size:12px;display:block}
+.c b{font-size:22px;display:block;margin-top:2px}
+.c em{font-style:normal;font-size:12px;color:var(--mut);line-height:1.5}
+.big{grid-column:1/3;display:flex;justify-content:space-between;align-items:center}
+.big b{font-size:34px}
+.full{grid-column:1/3}
+.chart{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 10px 8px;margin-bottom:12px}
+.chart h2{font-size:13px;margin-bottom:8px}
+.plot{position:relative;height:170px;display:flex;align-items:flex-end;gap:5px;border-bottom:1px solid var(--line)}
+.col{flex:1;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;height:100%}
+.bar{width:100%;border-radius:5px 5px 0 0;min-height:2px}
+.val{font-size:11px;font-weight:700;margin-bottom:3px}
+.ln{position:absolute;left:0;right:0;border-top:2px dashed #fff;opacity:.85;pointer-events:none}
+.ln i{position:absolute;right:0;top:-18px;background:#fff;color:#000;font-size:11px;font-weight:800;padding:1px 6px;border-radius:5px;font-style:normal}
+.labs{display:flex;gap:5px;margin-top:5px}
+.labs div{flex:1;text-align:center;font-size:9px;color:var(--mut);overflow:hidden}
+.foot{font-size:11px;color:var(--mut);margin:16px 0 8px;text-align:center;line-height:1.5}
+</style>
+</head>
+<body>
+<h1>BAKUN <span>PROPS FUTEBOL</span></h1>
+<div class="src" id="src"></div>
+<label for="lg">Liga</label>
+<select id="lg"></select>
+<label for="jg">Jogo</label>
+<select id="jg"></select>
+<label for="who">Mercado de quem</label>
+<select id="who"></select>
+<label>Estatística</label>
+<div class="tabs" id="tabs"></div>
+<label>Linha (ex.: 9.5)</label>
+<div class="lineRow">
+  <button id="minus">-</button>
+  <input id="line" type="number" step="0.5" inputmode="decimal">
+  <button id="plus">+</button>
+</div>
+<div class="cards" id="cards"></div>
+<div id="charts"></div>
+<div class="foot">Temporada atual das ligas (copas não contam). Cartões = amarelos + vermelhos. O árbitro não entra na conta.<br>Frequência passada não garante resultado futuro. Ferramenta de análise, não é recomendação de aposta.</div>
+
+<script>document.write('<script src="data.js?t=' + Date.now() + '"><\/script>');</script>
+<script>
+const D = window.BAKUN;
+if (!D) { document.body.innerHTML = '<p style="padding:20px">Sem dados ainda. Aguarde a próxima atualização automática.</p>'; throw new Error("sem dados"); }
+const NAMES = {FIN:"Finalizações",ALVO:"No alvo",ESC:"Escanteios",CART:"Cartões"};
+// pesos escolhidos no teste com os jogos já disputados (testar_modelo.py):
+// adv = quanto pesa o que o adversário cede; mando = casa/fora; k = puxão para a média da liga (em jogos)
+const CFG = {FIN:{adv:0.5,mando:1,k:6},ALVO:{adv:0.5,mando:1,k:12},ESC:{adv:0.5,mando:1,k:12},CART:{adv:0.25,mando:1,k:12}};
+// jogador: peso do adversário e puxão para a média da posição (em jogos)
+const JOG = {FIN:{adv:0.5,k:5},ALVO:{adv:0.5,k:5},CART:{adv:0.5,k:20}};
+const PESO10 = 0.3;
+const $ = id => document.getElementById(id);
+const avg = a => a.reduce((x, y) => x + y, 0) / (a.length || 1);
+const f1 = x => (Math.round(x * 10) / 10).toString().replace(".", ",");
+const arr = x => [].concat(x || []);
+Object.values(D.times).forEach(t => { t.jogos = arr(t.jogos); t.elenco = arr(t.elenco).map(p => Object.assign(p, {jogos: arr(p.jogos)})); });
+let stat = "FIN", line = 0;
+
+// contagem: binomial negativa (ou Poisson quando não há dispersão a mais). Chance de k ou menos.
+function acumulada(k, mu, v) {
+  if (k < 0) return 0;
+  if (mu <= 0) return 1;
+  const nb = v > mu * 1.05, r = nb ? mu * mu / (v - mu) : 0, q = nb ? r / (r + mu) : 0;
+  let t = nb ? q ** r : Math.exp(-mu), s = t;
+  for (let n = 1; n <= k; n++) { t *= nb ? (n - 1 + r) / n * (1 - q) : mu / n; s += t; }
+  return Math.min(1, s);
+}
+function odds(mu, v, line) {
+  const over = 1 - acumulada(Math.floor(line), mu, v), under = acumulada(Math.ceil(line) - 1, mu, v);
+  return { over, under, push: Math.max(0, 1 - over - under) };
+}
+const variancia = (v, m) => v.reduce((a, x) => a + (x - m) ** 2, 0) / Math.max(v.length - 1, 1);
+// 30% últimos 10 + 70% temporada
+function mistura(v) {
+  const u = v.slice(-10), m10 = avg(u), mt = avg(v), base = PESO10 * m10 + (1 - PESO10) * mt;
+  return { mu: base, vr: PESO10 * (variancia(u, m10) + (m10 - base) ** 2) + (1 - PESO10) * (variancia(v, mt) + (mt - base) ** 2) };
+}
+// média e dispersão da liga, tiradas dos times do arquivo
+function daLiga(liga, k) {
+  const [h, a] = D.ligas[liga][k], m = (h + a) / 2;
+  const v = Object.values(D.times).filter(t => t.liga === liga).flatMap(t => t.jogos.map(g => g[k]));
+  return { h, a, m, vr: variancia(v, avg(v)) };
+}
+function previsaoTime(t, adv, casa, k) {
+  const c = CFG[k], L = daLiga(t.liga, k), n = t.jogos.length, b = mistura(t.jogos.map(g => g[k]));
+  let mu = (n * b.mu + c.k * L.m) / (n + c.k), vr = (n * b.vr + c.k * L.vr) / (n + c.k);
+  const fAdv = 1 + c.adv * (avg(adv.jogos.map(g => g["c" + k])) / L.m - 1);
+  const fMando = 1 + c.mando * ((casa ? L.h : L.a) / L.m - 1);
+  return { mu: mu * fAdv * fMando, vr: vr * fAdv * fMando, fAdv, fMando };
+}
+
+const grupoPos = pos => /^(CF|F|LF|RF|ST|S)($|-)/.test(pos) ? "A" : pos.includes("M") ? "M" : "D";
+// média e dispersão dos titulares de cada posição
+const POS = {};
+Object.values(D.times).forEach(t => t.elenco.forEach(p => p.jogos.filter(x => x.tit).forEach(x => (POS[grupoPos(p.pos)] = POS[grupoPos(p.pos)] || []).push(x))));
+function daPosicao(pos, k) {
+  const v = (POS[grupoPos(pos)] || []).map(x => x[k]), m = avg(v);
+  return { m, vr: variancia(v, m) };
+}
+
+const jogo = () => D.jogos[parseInt($("jg").value, 10)];
+function alvo() {
+  const g = jogo(), [tipo, lado, i] = $("who").value.split(":");
+  if (tipo === "jogo") return { tipo, g };
+  const casa = lado === "casa", t = D.times[casa ? g.casa : g.fora], adv = D.times[casa ? g.fora : g.casa];
+  return { tipo, g, casa, t, adv, p: tipo === "pl" ? t.elenco[+i] : null };
+}
+function fillLigas() {
+  const ls = Object.keys(D.ligas).filter(l => D.jogos.some(g => g.liga === l));
+  $("lg").innerHTML = ls.map(l => `<option value="${l}">${D.ligas[l].nome}</option>`).join("");
+}
+function fillJogos() {
+  $("jg").innerHTML = D.jogos.map((g, i) => [g, i]).filter(([g]) => g.liga === $("lg").value && D.times[g.casa] && D.times[g.fora])
+    .map(([g, i]) => `<option value="${i}">${g.casaNome} x ${g.foraNome} · ${g.hora}</option>`).join("");
+  fillQuem();
+}
+function fillQuem() {
+  const g = jogo(); if (!g) return;
+  const grupo = (id, lado) => {
+    const t = D.times[id];
+    return `<optgroup label="Jogadores · ${t.nome}">` + t.elenco.map((p, i) => [p, i])
+      .sort((a, b) => avg(b[0].jogos.map(x => x.FIN)) - avg(a[0].jogos.map(x => x.FIN)))
+      .map(([p, i]) => `<option value="pl:${lado}:${i}">${p.nome}${p.pos ? " (" + p.pos + ")" : ""}</option>`).join("") + "</optgroup>";
+  };
+  $("who").innerHTML = `<option value="jogo">Jogo inteiro (os dois times)</option><option value="tm:casa">${g.casaNome} (mandante)</option><option value="tm:fora">${g.foraNome} (visitante)</option>` + grupo(g.casa, "casa") + grupo(g.fora, "fora");
+  novo();
+}
+const mercados = a => a.tipo === "pl" ? ["FIN", "ALVO", "CART"] : ["FIN", "ALVO", "ESC", "CART"];
+// jogador: conta os jogos como titular; com menos de 3, todas as aparições
+function base(p) { const t = p.jogos.filter(x => x.tit); return t.length >= 3 ? { g: t, titular: true } : { g: p.jogos, titular: false }; }
+function series(a) {
+  const tot = x => x[stat] + x["c" + stat];
+  if (a.tipo === "jogo") return [a.g.casa, a.g.fora].map(id => ({ nome: "Total dos jogos do " + D.times[id].nome, j: D.times[id].jogos.slice(-10), f: tot }));
+  if (a.tipo === "tm") return [
+    { nome: a.t.nome, j: a.t.jogos.slice(-10), f: x => x[stat] },
+    { nome: "O que o " + a.adv.nome + " cede", j: a.adv.jogos.slice(-10), f: x => x["c" + stat] }];
+  return [{ nome: a.p.nome + (base(a.p).titular ? " (jogos como titular)" : " (todos os jogos em que entrou)"), j: base(a.p).g.slice(-10), f: x => x[stat] }];
+}
+function novo() {
+  const a = alvo();
+  if (!mercados(a).includes(stat)) stat = "FIN";
+  if (a.tipo === "pl" && stat === "CART") line = 0.5;
+  else line = Math.floor(avg(series(a).map(s => avg(s.j.map(s.f))))) + 0.5;
+  $("line").value = line;
+  render();
+}
+const odd = (p, contra) => p >= 0.005 ? (1 + contra / p).toFixed(2).replace(".", ",") : "—";
+const perc = x => (x >= 1 ? "+" : "−") + f1(Math.abs(x - 1) * 100) + "%";
+
+function render() {
+  if (!jogo()) { $("cards").innerHTML = ""; return; }
+  const a = alvo(), g = a.g;
+  document.querySelectorAll(".tab").forEach(t => { t.classList.toggle("on", t.dataset.s === stat); t.style.display = mercados(a).includes(t.dataset.s) ? "" : "none"; });
+  $("src").innerHTML = "Dados reais ESPN · atualizado " + D.atualizado + "<br><b>" + D.ligas[g.liga].nome + " · " + g.casaNome + " x " + g.foraNome + " · " + g.hora + "</b>" + (g.ts * 1000 < Date.now() ? " · <span style='color:#fbbf24'>aviso: jogo já começou, a conta é de antes dele</span>" : "");
+  let mu, vr, nota;
+  if (a.tipo === "pl") {
+    const b = base(a.p), v = b.g.map(x => x[stat]), m = mistura(v), L = daLiga(a.t.liga, stat), c = JOG[stat], P = daPosicao(a.p.pos, stat), n = v.length;
+    const f = 1 + c.adv * (avg(a.adv.jogos.map(x => x["c" + stat])) / L.m - 1);
+    mu = (n * m.mu + c.k * P.m) / (n + c.k) * f; vr = (n * m.vr + c.k * P.vr) / (n + c.k) * f;
+    const tit = a.p.jogos.filter(x => x.tit).length;
+    nota = `Titular em ${tit} de ${a.p.jogos.length} jogos em que entrou. ${b.titular ? "A conta vale <b>se ele começar jogando</b>." : "<span style='color:#fbbf24'>Pouco jogo como titular: conta inclui entradas do banco, desconfie.</span>"}${f !== 1 ? ` Adversário: ${perc(f)}.` : ""}`;
+    if (v.length < 8) nota += ` <span style='color:#fbbf24'>Amostra pequena (${v.length} jogos).</span>`;
+  } else {
+    const lados = a.tipo === "jogo" ? [[g.casa, g.fora, true], [g.fora, g.casa, false]] : [[a.casa ? g.casa : g.fora, a.casa ? g.fora : g.casa, a.casa]];
+    const pr = lados.map(([t, o, casa]) => previsaoTime(D.times[t], D.times[o], casa, stat));
+    mu = avg(pr.map(p => p.mu)) * pr.length; vr = avg(pr.map(p => p.vr)) * pr.length;
+    nota = a.tipo === "jogo" ? `Esperado: ${g.casaNome} ${f1(pr[0].mu)} + ${g.foraNome} ${f1(pr[1].mu)}.` : `Adversário: ${perc(pr[0].fAdv)} · ${a.casa ? "em casa" : "fora"}: ${perc(pr[0].fMando)}.`;
+  }
+  const c = odds(mu, vr, line), ss = series(a);
+  const passou = s => { const v = s.j.map(s.f); return `<div class="c${ss.length === 1 ? " full" : ""}"><small>${s.nome}</small><b>${v.filter(x => x > line).length}/${v.length} acima</b><em>média ${f1(avg(v))} · mín ${Math.min(...v)} · máx ${Math.max(...v)}</em></div>`; };
+  $("cards").innerHTML = `
+   <div class="c big"><div><small>Over ${f1(line)} · chance ${f1(c.over * 100)}%</small><b>${odd(c.over, c.under)}</b></div><div><small>Under ${f1(line)} · chance ${f1(c.under * 100)}%</small><b>${odd(c.under, c.over)}</b></div></div>
+   <div class="c full"><em>Odd justa (sem margem da casa) · ${NAMES[stat]} · valor esperado ${f1(mu)}${c.push ? ` · devolução ${f1(c.push * 100)}%` : ""}<br>${nota}</em></div>` + ss.map(passou).join("");
+  $("charts").innerHTML = ss.map(s => {
+    const v = s.j.map(s.f), top = Math.max(...v, line) * 1.2 || 1;
+    return `<div class="chart"><h2>${s.nome}</h2><div class="plot">` + v.map(x => `<div class="col"><div class="val">${x}</div><div class="bar" style="height:${x / top * 84}%;background:${x > line ? "var(--ok)" : x < line ? "var(--bad)" : "#64748b"}"></div></div>`).join("") +
+      `<div class="ln" style="bottom:${line / top * 84}%"><i>${f1(line)}</i></div></div><div class="labs">` + s.j.map(x => `<div>${x.casa ? "" : "@"}${x.adv}<br>${x.d}</div>`).join("") + "</div></div>";
+  }).join("");
+}
+$("tabs").innerHTML = Object.keys(NAMES).map(k => `<button class="tab" data-s="${k}">${NAMES[k]}</button>`).join("");
+$("lg").onchange = fillJogos;
+$("jg").onchange = fillQuem;
+$("who").onchange = novo;
+$("tabs").onclick = e => { const s = e.target.dataset.s; if (s) { stat = s; novo(); } };
+$("minus").onclick = () => { line = Math.max(0, line - 0.5); $("line").value = line; render(); };
+$("plus").onclick = () => { line = line + 0.5; $("line").value = line; render(); };
+$("line").oninput = e => { const x = parseFloat(String(e.target.value).replace(",", ".")); if (!isNaN(x)) { line = x; render(); } };
+fillLigas(); fillJogos();
+</script>
+</body>
+</html>
