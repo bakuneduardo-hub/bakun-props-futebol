@@ -41,6 +41,19 @@ select,input{width:100%;background:var(--card);color:var(--txt);border:1px solid
 .ln i{position:absolute;right:0;top:-18px;background:#fff;color:#000;font-size:11px;font-weight:800;padding:1px 6px;border-radius:5px;font-style:normal}
 .labs{display:flex;gap:5px;margin-top:5px}
 .labs div{flex:1;text-align:center;font-size:9px;color:var(--mut);overflow:hidden}
+.esc h2{font-size:13px;margin:0 0 8px}
+.esc .res b{display:inline;font-size:inherit}
+.esc td b{display:inline;font-size:15px}
+.esc table{width:100%;border-collapse:collapse;font-size:13px;margin-bottom:10px}
+.esc th{color:var(--mut);font-weight:600;font-size:11px;text-align:center;padding:4px 2px}
+.esc td{text-align:center;padding:4px 2px;border-top:1px solid var(--line)}
+.esc input{padding:6px 2px;font-size:16px;text-align:center;border-radius:8px;background:var(--bg)}
+.esc .x12{display:flex;gap:8px;text-align:center;margin-bottom:8px}
+.esc .x12>div{flex:1;min-width:0}
+.esc .x12 small{color:var(--mut);font-size:11px;display:block}
+.esc .x12 b{font-size:22px;display:block}
+.esc tr.best td{background:#12351f}
+.esc .res{font-size:14px;line-height:1.6;margin:0 0 12px}
 .foot{font-size:11px;color:var(--mut);margin:16px 0 8px;text-align:center;line-height:1.5}
 </style>
 </head>
@@ -62,6 +75,7 @@ select,input{width:100%;background:var(--card);color:var(--txt);border:1px solid
   <button id="plus">+</button>
 </div>
 <div class="cards" id="cards"></div>
+<div id="escjogo" class="esc"></div>
 <div id="charts"></div>
 <div class="foot">Temporada atual das ligas (copas não contam). Cartões = amarelos + vermelhos. Faltas = faltas cometidas. O árbitro não entra na conta.<br>Frequência passada não garante resultado futuro. Ferramenta de análise, não é recomendação de aposta.</div>
 
@@ -174,7 +188,69 @@ function novo() {
 const odd = (p, contra) => p >= 0.005 ? (1 + contra / p).toFixed(2).replace(".", ",") : "—";
 const perc = x => (x >= 1 ? "+" : "−") + f1(Math.abs(x - 1) * 100) + "%";
 
+// escanteios 1x2 e handicap: sorteia o total do jogo e divide entre os dois times,
+// assim quando um tem muitos o outro tende a ter menos. Valores escolhidos em testar_modelo.py
+const ESCJ = {disp: 2, conc: 12};
+const HCAP = [-2.5, -2, -1.5, -1, -0.5, 0, 0.5, 1, 1.5, 2, 2.5];
+const ODDSCASA = {};
+function lgama(x) {
+  let r = 0;
+  while (x < 7) { r -= Math.log(x); x++; }
+  return r + (x - 0.5) * Math.log(x) - x + 0.9189385332046727 + 1 / (12 * x) - 1 / (360 * x ** 3);
+}
+// chance de cada saldo (escanteios do mandante menos os do visitante)
+function saldoEsc(muC, muF) {
+  const mu = muC + muF, v = mu * ESCJ.disp, r = mu * mu / (v - mu), q = r / (r + mu);
+  const a = ESCJ.conc * muC / mu, b = ESCJ.conc - a, c = lgama(ESCJ.conc) - lgama(a) - lgama(b), d = {};
+  let p = q ** r, soma = 0;
+  for (let t = 0; t < 45; t++) {
+    if (t) p *= (t - 1 + r) / t * (1 - q);
+    for (let i = 0; i <= t; i++) {
+      const x = p * Math.exp(lgama(t + 1) - lgama(i + 1) - lgama(t - i + 1) + lgama(i + a) + lgama(t - i + b) - lgama(t + ESCJ.conc) + c);
+      d[2 * i - t] = (d[2 * i - t] || 0) + x; soma += x;
+    }
+  }
+  return Object.keys(d).map(k => [+k, d[k] / soma]);
+}
+const sinal = l => l > 0 ? "+" + f1(l) : l < 0 ? "−" + f1(-l) : "0";
+const num2 = x => x.toFixed(2).replace(".", ",");
+function escJogo() {
+  const el = $("escjogo"), g = jogo();
+  if (!g || stat !== "ESC" || $("who").value !== "jogo") { el.innerHTML = ""; return; }
+  const C = D.times[g.casa], F = D.times[g.fora];
+  const muC = previsaoTime(C, F, true, "ESC").mu, muF = previsaoTime(F, C, false, "ESC").mu, d = saldoEsc(muC, muF);
+  const soma = f => d.reduce((a, [k, p]) => a + (f(k) ? p : 0), 0);
+  const ap = [];  // cada aposta: chance de ganhar (w) e de perder (l); o resto devolve
+  [["1", g.casaNome, k => k > 0], ["X", "Empate", k => k === 0], ["2", g.foraNome, k => k < 0]].forEach(([id, nome, f]) => {
+    const w = soma(f); ap.push({ id, nome: id === "X" ? "Empate em escanteios" : nome + " ter mais escanteios", curto: nome, w, l: 1 - w });
+  });
+  [[g.casaNome, 1], [g.foraNome, -1]].forEach(([nome, s]) => HCAP.forEach(h =>
+    ap.push({ id: s + ":" + h, time: s, h, nome: nome + " " + sinal(h), w: soma(k => s * k + h > 0), l: soma(k => s * k + h < 0) })));
+  const chave = a => g.casa + "x" + g.fora + ":" + g.ts + ":" + a.id;
+  const campo = (a, i) => `<input type="text" inputmode="decimal" data-i="${i}" value="${ODDSCASA[chave(a)] || ""}" placeholder="—" aria-label="odd da casa: ${a.nome}">`;
+  const tabela = (s, nome) => `<h2>Handicap de escanteios · ${nome}</h2><table><tr><th>Linha</th><th>Chance</th><th>Odd justa</th><th>Pagar pelo menos</th><th style="width:22%">Odd da casa</th></tr>` +
+    ap.map((a, i) => a.time === s ? `<tr data-r="${i}"><td><b>${sinal(a.h)}</b></td><td>${f1(a.w * 100)}%${1 - a.w - a.l > 0.0005 ? `<br><span style="color:var(--mut);font-size:10px">devolve ${f1((1 - a.w - a.l) * 100)}%</span>` : ""}</td><td><b>${odd(a.w, a.l)}</b></td><td data-m="${i}"></td><td>${campo(a, i)}</td></tr>` : "").join("") + "</table>";
+  el.innerHTML = `<div class="c" style="margin-bottom:12px"><h2>Quem tem mais escanteios (1x2) · odd justa</h2><div class="x12">` +
+    ap.slice(0, 3).map((a, i) => `<div><small>${a.curto}</small><b>${odd(a.w, a.l)}</b><small>chance ${f1(a.w * 100)}%</small><small style="margin-top:6px">odd da casa</small>${campo(a, i)}</div>`).join("") +
+    `</div><small style="color:var(--mut)">Escanteios esperados: ${g.casaNome} ${f1(muC)} · ${g.foraNome} ${f1(muF)}</small></div>` +
+    `<div class="c" style="margin-bottom:12px"><div class="res" id="escres"></div>` + tabela(1, g.casaNome) + tabela(-1, g.foraNome) + "</div>";
+  const valor = () => {
+    const digitadas = ap.map((a, i) => ({ a, i, o: parseFloat(String(ODDSCASA[chave(a)] || "").replace(",", ".")) }))
+      .filter(x => x.o > 1).map(x => Object.assign(x, { v: x.a.w * (x.o - 1) - x.a.l })).sort((x, y) => y.v - x.v);
+    const melhor = digitadas[0], alvoV = melhor && melhor.v > 0 ? melhor.v : 0;
+    ap.forEach((a, i) => { const td = el.querySelector(`[data-m="${i}"]`); if (td) td.textContent = a.w >= 0.005 ? num2(1 + (alvoV + a.l) / a.w) : "—"; });
+    el.querySelectorAll("tr[data-r]").forEach(tr => tr.classList.toggle("best", !!melhor && melhor.v > 0 && +tr.dataset.r === melhor.i));
+    if (!melhor) { $("escres").innerHTML = "Digite a odd da casa em uma ou mais linhas para ver se tem valor."; return; }
+    const lista = digitadas.map(x => `${x.a.nome} a ${num2(x.o)}: <b style="color:var(--${x.v > 0 ? "ok" : "bad"})">${x.v > 0 ? "tem valor" : "sem valor"}</b> (${x.v > 0 ? "+" : "−"}${f1(Math.abs(x.v) * 100)}% · justa ${odd(x.a.w, x.a.l)})`).join("<br>");
+    $("escres").innerHTML = (melhor.v > 0 ? `<b>Melhor entrada: ${melhor.a.nome} a ${num2(melhor.o)}</b>${melhor.v < 0.05 ? " <span style='color:#fbbf24'>(vantagem pequena, dentro do erro da conta)</span>" : ""}` : "<b>Nenhuma das odds digitadas compensa.</b>") +
+      `<br>${lista}<br><span style="color:var(--mut);font-size:12px">Só dá para comparar as odds digitadas. Outra linha ${melhor.v > 0 ? "é melhor" : "tem valor"} se a casa pagar mais que o número em “Pagar pelo menos”.</span>`;
+  };
+  el.querySelectorAll("input[data-i]").forEach(inp => inp.oninput = () => { ODDSCASA[chave(ap[+inp.dataset.i])] = inp.value.trim(); valor(); });
+  valor();
+}
+
 function render() {
+  escJogo();
   if (!jogo()) { $("cards").innerHTML = ""; return; }
   const a = alvo(), g = a.g;
   document.querySelectorAll(".tab").forEach(t => { t.classList.toggle("on", t.dataset.s === stat); t.style.display = mercados(a).includes(t.dataset.s) ? "" : "none"; });

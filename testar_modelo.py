@@ -128,3 +128,27 @@ for k, linhas in (("FIN", [0.5, 1.5, 2.5, 3.5]), ("ALVO", [0.5, 1.5]), ("CART", 
     print(f"jogador {k}: sem ajuste {brier(res[(0,0)]):.4f} | melhor (adv,k)={best} {brier(l):.4f} | over>=30%: previsto {100*media([p for p,_ in over]):.0f} real {100*media([y for _,y in over]):.0f} (n={len(over)})")
     print("    lados favoritos:", calib(l))
     print("    over por faixa:", "  ".join(f"{100*media([p for p,_ in v]):.0f}->{100*media([y for _,y in v]):.0f} (n={len(v)})" for a, b in ((0,.15),(.15,.3),(.3,.5),(.5,.7),(.7,1.01)) for v in [[(p,y) for p,y in l if a<=p<b]] if v))
+
+# escanteios 1x2 e handicap: total do jogo dividido entre os dois times (mesma conta do site).
+# Testado tambem um peso extra para jogos so em casa / so fora: piorou o acerto, ficou de fora.
+def saldo(muh, mua, disp, conc):
+    mu = muh + mua; v = mu * disp; r = mu * mu / (v - mu); q = r / (r + mu)
+    a = conc * muh / mu; b = conc - a; c = math.lgamma(conc) - math.lgamma(a) - math.lgamma(b)
+    d = {}; p = q ** r
+    for t in range(45):
+        if t: p *= (t - 1 + r) / t * (1 - q)
+        for i in range(t + 1):
+            x = p * math.exp(math.lgamma(t + 1) - math.lgamma(i + 1) - math.lgamma(t - i + 1) + math.lgamma(i + a) + math.lgamma(t - i + b) - math.lgamma(t + conc) + c)
+            d[2 * i - t] = d.get(2 * i - t, 0) + x
+    s = sum(d.values()); return {k: x / s for k, x in d.items()}
+
+print("\nescanteios, saldo do jogo (quanto menor, melhor):")
+esc = [([prever(v, adv, mando, lm, lv, 0.5, 1, 12)[0] for v, adv, mando, _, _ in l], l[0][3] - l[1][3]) for k, lm, lv, l in amostras if k == "ESC"]
+for disp, conc in itertools.product([1.5, 2, 2.5], [8, 12, 18]):
+    erro, hc = [], []
+    for (mh, ma), real in esc:
+        d = saldo(mh, ma, disp, conc)
+        erro.append(-math.log(max(d.get(real, 0), 1e-12)))
+        for ln in (-2.5, -1.5, -0.5, 0.5, 1.5, 2.5):
+            hc.append((sum(x for k, x in d.items() if k + ln > 0), 1 if real + ln > 0 else 0))
+    print(f"  disp {disp} conc {conc:2d}: saldo {media(erro):.4f} | handicap {brier(hc):.4f} | {calib(hc) if (disp, conc) == (2, 12) else ''}")
