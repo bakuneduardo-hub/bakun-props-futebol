@@ -77,7 +77,7 @@ select,input{width:100%;background:var(--card);color:var(--txt);border:1px solid
 <div class="cards" id="cards"></div>
 <div id="escjogo" class="esc"></div>
 <div id="charts"></div>
-<div class="foot">Temporada atual das ligas (copas não contam). Cartões = amarelos + vermelhos. Faltas = faltas cometidas. O árbitro não entra na conta.<br>Frequência passada não garante resultado futuro. Ferramenta de análise, não é recomendação de aposta.</div>
+<div class="foot">Temporada atual das ligas (copas não contam). Champions, Liga Europa e Conference usam só os jogos do próprio torneio. Cartões = amarelos + vermelhos. Faltas = faltas cometidas. O árbitro não entra na conta.<br>Frequência passada não garante resultado futuro. Ferramenta de análise, não é recomendação de aposta.</div>
 
 <script>document.write('<script src="data.js?t=' + Date.now() + '"><\/script>');</script>
 <script>
@@ -132,10 +132,12 @@ function previsaoTime(t, adv, casa, k) {
 
 const grupoPos = pos => /^(CF|F|LF|RF|ST|S)($|-)/.test(pos) ? "A" : pos.includes("M") ? "M" : "D";
 // média e dispersão dos titulares de cada posição
+// as quatro ligas originais dividem a mesma média; cada liga nova usa a própria
+const grupoLiga = l => ["eng.1", "ita.1", "ger.1", "esp.1"].includes(l) ? "top" : l;
 const POS = {};
-Object.values(D.times).forEach(t => t.elenco.forEach(p => p.jogos.filter(x => x.tit).forEach(x => (POS[grupoPos(p.pos)] = POS[grupoPos(p.pos)] || []).push(x))));
-function daPosicao(pos, k) {
-  const v = (POS[grupoPos(pos)] || []).map(x => x[k]), m = avg(v);
+Object.values(D.times).forEach(t => t.elenco.forEach(p => p.jogos.filter(x => x.tit).forEach(x => { const c = grupoLiga(t.liga) + grupoPos(p.pos); (POS[c] = POS[c] || []).push(x); })));
+function daPosicao(liga, pos, k) {
+  const v = (POS[grupoLiga(liga) + grupoPos(pos)] || []).map(x => x[k]), m = avg(v);
   return { m, vr: variancia(v, m) };
 }
 
@@ -257,7 +259,7 @@ function render() {
   $("src").innerHTML = "Dados reais ESPN · atualizado " + D.atualizado + "<br><b>" + D.ligas[g.liga].nome + " · " + g.casaNome + " x " + g.foraNome + " · " + g.hora + "</b>" + (g.ts * 1000 < Date.now() ? " · <span style='color:#fbbf24'>aviso: jogo já começou, a conta é de antes dele</span>" : "");
   let mu, vr, nota;
   if (a.tipo === "pl") {
-    const b = base(a.p), v = b.g.map(x => x[stat]), m = mistura(v), L = daLiga(a.t.liga, stat), c = JOG[stat], P = daPosicao(a.p.pos, stat), n = v.length;
+    const b = base(a.p), v = b.g.map(x => x[stat]), m = mistura(v), L = daLiga(a.t.liga, stat), c = JOG[stat], P = daPosicao(a.t.liga, a.p.pos, stat), n = v.length;
     const f = 1 + c.adv * (avg(a.adv.jogos.map(x => x["c" + stat])) / L.m - 1);
     mu = (n * m.mu + c.k * P.m) / (n + c.k) * f; vr = (n * m.vr + c.k * P.vr) / (n + c.k) * f;
     const tit = a.p.jogos.filter(x => x.tit).length;
