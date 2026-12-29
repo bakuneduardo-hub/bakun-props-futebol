@@ -1,9 +1,9 @@
 """Testa a conta do site nos jogos ja disputados (so com o que se sabia antes de cada jogo)."""
 import json, math, pathlib, itertools, re
 H = json.loads((pathlib.Path(__file__).parent / "historico.json").read_text(encoding="utf-8"))
-jogos = sorted(H.values(), key=lambda g: g["ts"])
-MK = {"FIN": [8.5, 10.5, 12.5, 14.5], "ALVO": [2.5, 3.5, 4.5, 5.5], "ESC": [2.5, 3.5, 4.5, 6.5], "CART": [0.5, 1.5, 2.5, 3.5], "FAL": [8.5, 10.5, 12.5, 14.5]}
-TOT = {"FIN": [20.5, 23.5, 26.5], "ALVO": [6.5, 8.5, 10.5], "ESC": [7.5, 9.5, 11.5], "CART": [2.5, 3.5, 4.5], "FAL": [20.5, 23.5, 26.5]}
+jogos = sorted((g for g in H.values() if "GOL" in g["home"]), key=lambda g: g["ts"])
+MK = {"GOL": [0.5, 1.5, 2.5], "FIN": [8.5, 10.5, 12.5, 14.5], "ALVO": [2.5, 3.5, 4.5, 5.5], "ESC": [2.5, 3.5, 4.5, 6.5], "CART": [0.5, 1.5, 2.5, 3.5], "FAL": [8.5, 10.5, 12.5, 14.5]}
+TOT = {"GOL": [1.5, 2.5, 3.5], "FIN": [20.5, 23.5, 26.5], "ALVO": [6.5, 8.5, 10.5], "ESC": [7.5, 9.5, 11.5], "CART": [2.5, 3.5, 4.5], "FAL": [20.5, 23.5, 26.5]}
 
 def acum(k, mu, v):
     if k < 0: return 0.0
@@ -152,3 +152,74 @@ for disp, conc in itertools.product([1.5, 2, 2.5], [8, 12, 18]):
         for ln in (-2.5, -1.5, -0.5, 0.5, 1.5, 2.5):
             hc.append((sum(x for k, x in d.items() if k + ln > 0), 1 if real + ln > 0 else 0))
     print(f"  disp {disp} conc {conc:2d}: saldo {media(erro):.4f} | handicap {brier(hc):.4f} | {calib(hc) if (disp, conc) == (2, 12) else ''}")
+
+# gols: resultado (1x2), total de gols e ambas marcam (mesma conta do site).
+# peso = quanto da previsao vem das finalizacoes no alvo; rho = correcao de Dixon-Coles nos placares baixos
+def chave(g, t): return (g["liga"], t) if g["liga"].startswith("uefa.") else t
+
+ant, lig, am = {}, {}, []
+for g in jogos:
+    if "GOL" not in g["home"]: continue
+    L = lig.setdefault(g["liga"], {k: {"home": [], "away": []} for k in ("GOL", "ALVO")})
+    ts = {s: ant.setdefault(chave(g, g[s]["id"]), {k: ([], []) for k in ("GOL", "ALVO")}) for s in ("home", "away")}
+    if len(L["GOL"]["home"]) >= 20 and all(len(t["GOL"][0]) >= 5 for t in ts.values()):
+        d = {}
+        for k in ("GOL", "ALVO"):
+            lm, lv = resumo(L[k]["home"] + L[k]["away"])
+            d[k] = [(list(ts[s][k][0]), media(ts[o][k][1]) / lm, media(L[k][s]) / lm, lm, lv) for s, o in (("home", "away"), ("away", "home"))]
+        am.append((d, g["home"]["GOL"], g["away"]["GOL"]))
+    for s, o in (("home", "away"), ("away", "home")):
+        for k in ("GOL", "ALVO"):
+            ts[s][k][0].append(g[s][k]); ts[s][k][1].append(g[o][k]); L[k][s].append(g[s][k])
+
+def dist(mu, v):
+    c = [acum(k, mu, v) for k in range(13)]
+    return [c[0]] + [c[k] - c[k - 1] for k in range(1, 13)]
+
+def placar(ph, pa, mh, ma, rho):
+    m = [[x * y for y in pa] for x in ph]
+    for i, j, f in ((0, 0, 1 - mh * ma * rho), (0, 1, 1 + mh * rho), (1, 0, 1 + ma * rho), (1, 1, 1 - rho)):
+        m[i][j] *= max(f, 0)
+    t = sum(map(sum, m))
+    return {(i, j): m[i][j] / t for i in range(13) for j in range(13)}
+
+ALVO_CFG = (0.5, 1, 12)
+def esperados(d, wa, wm, k0, peso):
+    out = []
+    for i in range(2):
+        mu, var = prever(*d["GOL"][i], wa, wm, k0)
+        v, adv, mando, lm, lv = d["ALVO"][i]
+        chutes = prever(v, adv, mando, lm, lv, *ALVO_CFG)[0] * d["GOL"][i][3] / lm
+        novo = (1 - peso) * mu + peso * chutes
+        out.append((novo, var * novo / mu if mu > 0 else novo))
+    return out
+
+def notas(wa, wm, k0, peso, rho, detalhe=False):
+    r = {"1x2": [], "o25": [], "btts": []}; pares = {"1x2": [], "o25": [], "btts": []}
+    for d, gh, ga in am:
+        (mh, vh), (ma, va) = esperados(d, wa, wm, k0, peso)
+        m = placar(dist(mh, vh), dist(ma, va), mh, ma, rho)
+        p = [sum(x for (i, j), x in m.items() if f(i - j)) for f in (lambda s: s > 0, lambda s: s == 0, lambda s: s < 0)]
+        real = 0 if gh > ga else 1 if gh == ga else 2
+        r["1x2"].append(-math.log(max(p[real], 1e-9)))
+        o = sum(x for (i, j), x in m.items() if i + j > 2); b = sum(x for (i, j), x in m.items() if i and j)
+        for nome, pr, y in (("o25", o, gh + ga > 2), ("btts", b, gh > 0 and ga > 0)):
+            r[nome].append((pr - y) ** 2); pares[nome].append((pr, int(y)))
+        pares["1x2"] += [(p[i], int(real == i)) for i in range(3)]
+    return ({k: media(v) for k, v in r.items()}, pares) if detalhe else {k: media(v) for k, v in r.items()}
+
+print("\ngols (quanto menor, melhor):", len(am), "jogos")
+freq = [media([int(f(gh - ga)) for _, gh, ga in am]) for f in (lambda s: s > 0, lambda s: s == 0, lambda s: s < 0)]
+print("  chute burro (frequencia geral) 1x2:", round(-sum(x * math.log(x) for x in freq), 4))
+res = {c: notas(*c) for c in itertools.product([0.25, 0.5, 1], [0.5, 1], [6, 12, 24], [0, 0.25, 0.5, 0.75], [0])}
+rel = lambda c: sum(res[c][n] / res[(0.5, 1, 12, 0, 0)][n] for n in res[c])
+melhor = min(res, key=rel)
+for c in sorted(res, key=rel)[:5] + [(0.5, 1, 12, 0, 0)]:
+    print("  (adv,mando,k,peso,rho)", c, {n: round(v, 4) for n, v in res[c].items()})
+for rho in (-0.12, -0.08, -0.04, 0.04):
+    print("  rho", rho, {n: round(v, 4) for n, v in notas(*melhor[:4], rho).items()})
+_, pares = notas(*melhor, detalhe=True)
+for n, l in pares.items():
+    faixas = {}
+    for p_, y in l: faixas.setdefault(int(p_ * 5), []).append((p_, y))
+    print("  calibragem", n, "  ".join(f"{100*media([a for a,_ in v]):.0f}->{100*media([b for _,b in v]):.0f} (n={len(v)})" for _, v in sorted(faixas.items())))

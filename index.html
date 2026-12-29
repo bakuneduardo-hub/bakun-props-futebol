@@ -68,8 +68,8 @@ select,input{width:100%;background:var(--card);color:var(--txt);border:1px solid
 <select id="who"></select>
 <label>Estatística</label>
 <div class="tabs" id="tabs"></div>
-<label>Linha (ex.: 9.5)</label>
-<div class="lineRow">
+<label id="lineLab">Linha (ex.: 9.5)</label>
+<div class="lineRow" id="lineRow">
   <button id="minus">-</button>
   <input id="line" type="number" step="0.5" inputmode="decimal">
   <button id="plus">+</button>
@@ -77,16 +77,16 @@ select,input{width:100%;background:var(--card);color:var(--txt);border:1px solid
 <div class="cards" id="cards"></div>
 <div id="escjogo" class="esc"></div>
 <div id="charts"></div>
-<div class="foot">Temporada atual das ligas (copas não contam). Champions, Liga Europa e Conference usam só os jogos do próprio torneio. Cartões = amarelos + vermelhos. Faltas = faltas cometidas. O árbitro não entra na conta.<br>Frequência passada não garante resultado futuro. Ferramenta de análise, não é recomendação de aposta.</div>
+<div class="foot">Temporada atual das ligas (copas não contam). Champions, Liga Europa e Conference usam só os jogos do próprio torneio. Gols e resultado valem o tempo normal. Cartões = amarelos + vermelhos. Faltas = faltas cometidas. O árbitro não entra na conta.<br>Frequência passada não garante resultado futuro. Ferramenta de análise, não é recomendação de aposta.</div>
 
 <script>document.write('<script src="data.js?t=' + Date.now() + '"><\/script>');</script>
 <script>
 const D = window.BAKUN;
 if (!D) { document.body.innerHTML = '<p style="padding:20px">Sem dados ainda. Aguarde a próxima atualização automática.</p>'; throw new Error("sem dados"); }
-const NAMES = {FIN:"Finalizações",ALVO:"No alvo",ESC:"Escanteios",CART:"Cartões",FAL:"Faltas"};
+const NAMES = {RES:"Vitória",GOL:"Gols",FIN:"Finalizações",ALVO:"No alvo",ESC:"Escanteios",CART:"Cartões",FAL:"Faltas"};
 // pesos escolhidos no teste com os jogos já disputados (testar_modelo.py):
 // adv = quanto pesa o que o adversário cede; mando = casa/fora; k = puxão para a média da liga (em jogos)
-const CFG = {FIN:{adv:0.5,mando:1,k:6},ALVO:{adv:0.5,mando:1,k:12},ESC:{adv:0.5,mando:1,k:12},CART:{adv:0.25,mando:1,k:12},FAL:{adv:0.5,mando:0.5,k:12}};
+const CFG = {GOL:{adv:0.5,mando:1,k:12,alvo:0.5},FIN:{adv:0.5,mando:1,k:6},ALVO:{adv:0.5,mando:1,k:12},ESC:{adv:0.5,mando:1,k:12},CART:{adv:0.25,mando:1,k:12},FAL:{adv:0.5,mando:0.5,k:12}};
 // jogador: peso do adversário e puxão para a média da posição (em jogos)
 const JOG = {FIN:{adv:0.5,k:5},ALVO:{adv:0.5,k:5},CART:{adv:0.5,k:20}};
 const PESO10 = 0.3;
@@ -127,7 +127,23 @@ function previsaoTime(t, adv, casa, k) {
   let mu = (n * b.mu + c.k * L.m) / (n + c.k), vr = (n * b.vr + c.k * L.vr) / (n + c.k);
   const fAdv = 1 + c.adv * (avg(adv.jogos.map(g => g["c" + k])) / L.m - 1);
   const fMando = 1 + c.mando * ((casa ? L.h : L.a) / L.m - 1);
-  return { mu: mu * fAdv * fMando, vr: vr * fAdv * fMando, fAdv, fMando };
+  mu *= fAdv * fMando; vr *= fAdv * fMando;
+  // gols: parte da previsão vem das finalizações no alvo, que variam menos que o placar
+  if (c.alvo && mu > 0) {
+    const chutes = previsaoTime(t, adv, casa, "ALVO").mu * L.m / daLiga(t.liga, "ALVO").m, novoMu = (1 - c.alvo) * mu + c.alvo * chutes;
+    vr *= novoMu / mu; mu = novoMu;
+  }
+  return { mu, vr, fAdv, fMando };
+}
+
+// chance de cada placar: gols dos dois times independentes
+function placares(g) {
+  const C = D.times[g.casa], F = D.times[g.fora];
+  const pc = previsaoTime(C, F, true, "GOL"), pf = previsaoTime(F, C, false, "GOL");
+  const dist = p => Array.from({ length: 13 }, (_, k) => acumulada(k, p.mu, p.vr) - acumulada(k - 1, p.mu, p.vr));
+  const a = dist(pc), b = dist(pf), t = a.reduce((x, y) => x + y) * b.reduce((x, y) => x + y), m = [];
+  a.forEach((x, i) => b.forEach((y, j) => m.push([i, j, x * y / t])));
+  return { pc, pf, soma: f => m.reduce((s, [i, j, p]) => s + (f(i, j) ? p : 0), 0) };
 }
 
 const grupoPos = pos => /^(CF|F|LF|RF|ST|S)($|-)/.test(pos) ? "A" : pos.includes("M") ? "M" : "D";
@@ -168,7 +184,7 @@ function fillQuem() {
   $("who").innerHTML = `<option value="jogo">Jogo inteiro (os dois times)</option><option value="tm:casa">${g.casaNome} (mandante)</option><option value="tm:fora">${g.foraNome} (visitante)</option>` + grupo(g.casa, "casa") + grupo(g.fora, "fora");
   novo();
 }
-const mercados = a => a.tipo === "pl" ? ["FIN", "ALVO", "CART"] : ["FIN", "ALVO", "ESC", "CART", "FAL"];
+const mercados = a => a.tipo === "pl" ? ["FIN", "ALVO", "CART"] : (a.tipo === "jogo" ? ["RES"] : []).concat("GOL", "FIN", "ALVO", "ESC", "CART", "FAL");
 // jogador: conta os jogos como titular; com menos de 3, todas as aparições
 function base(p) { const t = p.jogos.filter(x => x.tit); return t.length >= 3 ? { g: t, titular: true } : { g: p.jogos, titular: false }; }
 function series(a) {
@@ -182,7 +198,8 @@ function series(a) {
 function novo() {
   const a = alvo();
   if (!mercados(a).includes(stat)) stat = "FIN";
-  if (a.tipo === "pl" && stat === "CART") line = 0.5;
+  if (stat === "RES") line = 0;
+  else if (a.tipo === "pl" && stat === "CART") line = 0.5;
   else line = Math.floor(avg(series(a).map(s => avg(s.j.map(s.f))))) + 0.5;
   $("line").value = line;
   render();
@@ -251,12 +268,41 @@ function escJogo() {
   valor();
 }
 
+// uma linha da tabela de chances
+const linhaOdd = (nome, w, l) => `<tr><td style="text-align:left">${nome}</td><td>${f1(w * 100)}%</td><td><b>${odd(w, l === undefined ? 1 - w : l)}</b></td></tr>`;
+const tabelaOdd = (titulo, linhas) => `<div class="c" style="margin-bottom:12px"><h2>${titulo}</h2><table><tr><th style="text-align:left">Aposta</th><th>Chance</th><th>Odd justa</th></tr>${linhas.join("")}</table></div>`;
+function resultado(g) {
+  const P = placares(g), v = P.soma((i, j) => i > j), e = P.soma((i, j) => i === j), d = P.soma((i, j) => i < j);
+  const C = g.casaNome, F = g.foraNome, poucos = Math.min(D.times[g.casa].jogos.length, D.times[g.fora].jogos.length);
+  const x12 = [["1", C, v], ["X", "Empate", e], ["2", F, d]];
+  return `<div class="c" style="margin-bottom:12px"><h2>Resultado (1x2) · odd justa</h2><div class="x12">` +
+    x12.map(([id, nome, p]) => `<div><small>${nome}</small><b>${odd(p, 1 - p)}</b><small>chance ${f1(p * 100)}%</small></div>`).join("") +
+    `</div><small style="color:var(--mut)">Gols esperados: ${C} ${f1(P.pc.mu)} · ${F} ${f1(P.pf.mu)}. Vale o tempo normal.${poucos < 8 ? ` <span style='color:#fbbf24'>Amostra pequena (${poucos} jogos).</span>` : ""}</small></div>` +
+    tabelaOdd("Dupla chance", [linhaOdd(C + " ou empate (1X)", v + e), linhaOdd(F + " ou empate (X2)", d + e), linhaOdd(C + " ou " + F + " (12)", v + d)]) +
+    tabelaOdd("Empate anula (empate devolve)", [linhaOdd(C, v, d), linhaOdd(F, d, v)]);
+}
+function golsJogo(g) {
+  const P = placares(g), ambas = P.soma((i, j) => i > 0 && j > 0);
+  const total = [0.5, 1.5, 2.5, 3.5, 4.5, 5.5].flatMap(l => { const o = P.soma((i, j) => i + j > l); return [linhaOdd("Mais de " + f1(l), o), linhaOdd("Menos de " + f1(l), 1 - o)]; });
+  const time = (nome, f) => tabelaOdd("Gols do " + nome, [0.5, 1.5, 2.5].flatMap(l => { const o = P.soma((i, j) => f(i, j) > l); return [linhaOdd("Mais de " + f1(l), o), linhaOdd("Menos de " + f1(l), 1 - o)]; }));
+  const combo = P.soma((i, j) => i > 0 && j > 0 && i + j > 2.5);
+  return tabelaOdd("Combinado", [linhaOdd("Mais de 2,5 gols e ambas marcam", combo)]) + tabelaOdd("Ambas marcam", [linhaOdd("Sim", ambas), linhaOdd("Não", 1 - ambas)]) + tabelaOdd("Total de gols do jogo", total) +
+    time(g.casaNome, i => i) + time(g.foraNome, (i, j) => j);
+}
+function ultimos(g) {
+  return [g.casa, g.fora].map(id => `<div class="chart"><h2>Últimos jogos do ${D.times[id].nome}</h2><table>` +
+    D.times[id].jogos.slice(-10).reverse().map(x => { const r = x.GOL > x.cGOL ? ["V", "ok"] : x.GOL < x.cGOL ? ["D", "bad"] : ["E", "mut"];
+      return `<tr><td>${x.d}</td><td style="text-align:left">${x.casa ? "" : "@"}${x.adv}</td><td>${x.GOL} x ${x.cGOL}</td><td><b style="color:var(--${r[1]})">${r[0]}</b></td></tr>`; }).join("") + "</table></div>").join("");
+}
+
 function render() {
   escJogo();
+  ["lineLab", "lineRow", "cards"].forEach(id => $(id).style.display = stat === "RES" ? "none" : "");
   if (!jogo()) { $("cards").innerHTML = ""; return; }
   const a = alvo(), g = a.g;
   document.querySelectorAll(".tab").forEach(t => { t.classList.toggle("on", t.dataset.s === stat); t.style.display = mercados(a).includes(t.dataset.s) ? "" : "none"; });
   $("src").innerHTML = "Dados reais ESPN · atualizado " + D.atualizado + "<br><b>" + D.ligas[g.liga].nome + " · " + g.casaNome + " x " + g.foraNome + " · " + g.hora + "</b>" + (g.ts * 1000 < Date.now() ? " · <span style='color:#fbbf24'>aviso: jogo já começou, a conta é de antes dele</span>" : "");
+  if (stat === "RES") { $("cards").innerHTML = ""; $("charts").innerHTML = `<div class="esc">${resultado(g)}${ultimos(g)}</div>`; return; }
   let mu, vr, nota;
   if (a.tipo === "pl") {
     const b = base(a.p), v = b.g.map(x => x[stat]), m = mistura(v), L = daLiga(a.t.liga, stat), c = JOG[stat], P = daPosicao(a.t.liga, a.p.pos, stat), n = v.length;
@@ -271,7 +317,13 @@ function render() {
     mu = avg(pr.map(p => p.mu)) * pr.length; vr = avg(pr.map(p => p.vr)) * pr.length;
     nota = a.tipo === "jogo" ? `Esperado: ${g.casaNome} ${f1(pr[0].mu)} + ${g.foraNome} ${f1(pr[1].mu)}.` : `Adversário: ${perc(pr[0].fAdv)} · ${a.casa ? "em casa" : "fora"}: ${perc(pr[0].fMando)}.`;
   }
-  const c = odds(mu, vr, line), ss = series(a);
+  let c = odds(mu, vr, line);
+  const ss = series(a);
+  // total de gols do jogo sai dos mesmos placares das tabelas
+  if (stat === "GOL" && a.tipo === "jogo") {
+    const P = placares(g), over = P.soma((i, j) => i + j > line), under = P.soma((i, j) => i + j < line);
+    c = { over, under, push: Math.max(0, 1 - over - under) };
+  }
   const passou = s => { const v = s.j.map(s.f); return `<div class="c${ss.length === 1 ? " full" : ""}"><small>${s.nome}</small><b>${v.filter(x => x > line).length}/${v.length} acima</b><em>média ${f1(avg(v))} · mín ${Math.min(...v)} · máx ${Math.max(...v)}</em></div>`; };
   $("cards").innerHTML = `
    <div class="c big"><div><small>Over ${f1(line)} · chance ${f1(c.over * 100)}%</small><b>${odd(c.over, c.under)}</b></div><div><small>Under ${f1(line)} · chance ${f1(c.under * 100)}%</small><b>${odd(c.under, c.over)}</b></div></div>
@@ -281,6 +333,7 @@ function render() {
     return `<div class="chart"><h2>${s.nome}</h2><div class="plot">` + v.map(x => `<div class="col"><div class="val">${x}</div><div class="bar" style="height:${x / top * 84}%;background:${x > line ? "var(--ok)" : x < line ? "var(--bad)" : "#64748b"}"></div></div>`).join("") +
       `<div class="ln" style="bottom:${line / top * 84}%"><i>${f1(line)}</i></div></div><div class="labs">` + s.j.map(x => `<div>${x.casa ? "" : "@"}${x.adv}<br>${x.d}</div>`).join("") + "</div></div>";
   }).join("");
+  if (stat === "GOL" && a.tipo === "jogo") $("charts").innerHTML = `<div class="esc">${golsJogo(g)}</div>` + $("charts").innerHTML;
 }
 $("tabs").innerHTML = Object.keys(NAMES).map(k => `<button class="tab" data-s="${k}">${NAMES[k]}</button>`).join("");
 $("lg").onchange = fillJogos;
