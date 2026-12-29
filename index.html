@@ -77,7 +77,7 @@ select,input{width:100%;background:var(--card);color:var(--txt);border:1px solid
 <div class="cards" id="cards"></div>
 <div id="escjogo" class="esc"></div>
 <div id="charts"></div>
-<div class="foot">Temporada atual das ligas (copas não contam). Champions, Liga Europa e Conference usam só os jogos do próprio torneio. Gols e resultado valem o tempo normal. Cartões = amarelos + vermelhos. Faltas = faltas cometidas. O árbitro não entra na conta.<br>Frequência passada não garante resultado futuro. Ferramenta de análise, não é recomendação de aposta.</div>
+<div class="foot">Temporada atual das ligas (copas não contam). Champions, Liga Europa e Conference usam só os jogos do próprio torneio. Gols e resultado valem o tempo normal e levam em conta a força dos times desde 2022. Cartões = amarelos + vermelhos. Faltas = faltas cometidas. O árbitro não entra na conta.<br>Frequência passada não garante resultado futuro. Ferramenta de análise, não é recomendação de aposta.</div>
 
 <script>document.write('<script src="data.js?t=' + Date.now() + '"><\/script>');</script>
 <script>
@@ -136,10 +136,20 @@ function previsaoTime(t, adv, casa, k) {
   return { mu, vr, fAdv, fMando };
 }
 
+// gols esperados de cada time: 75% força de várias temporadas (forca.ps1) e 25% jogos desta temporada
+const PESO_FORCA = 0.75;
+function golsEsperados(g) {
+  const C = D.times[g.casa], F = D.times[g.fora];
+  return [previsaoTime(C, F, true, "GOL"), previsaoTime(F, C, false, "GOL")].map((p, i) => {
+    if (!g.forca) return p;
+    const mu = Math.max(p.mu, 0.05) ** (1 - PESO_FORCA) * Math.max(g.forca[i], 0.05) ** PESO_FORCA;
+    return { mu, vr: mu };
+  });
+}
+const semForca = g => g.forca ? "" : " <span style='color:#fbbf24'>Sem o histórico de outras temporadas nesta atualização: conta só com a atual.</span>";
 // chance de cada placar: gols dos dois times independentes
 function placares(g) {
-  const C = D.times[g.casa], F = D.times[g.fora];
-  const pc = previsaoTime(C, F, true, "GOL"), pf = previsaoTime(F, C, false, "GOL");
+  const [pc, pf] = golsEsperados(g);
   const dist = p => Array.from({ length: 13 }, (_, k) => acumulada(k, p.mu, p.vr) - acumulada(k - 1, p.mu, p.vr));
   const a = dist(pc), b = dist(pf), t = a.reduce((x, y) => x + y) * b.reduce((x, y) => x + y), m = [];
   a.forEach((x, i) => b.forEach((y, j) => m.push([i, j, x * y / t])));
@@ -277,7 +287,7 @@ function resultado(g) {
   const x12 = [["1", C, v], ["X", "Empate", e], ["2", F, d]];
   return `<div class="c" style="margin-bottom:12px"><h2>Resultado (1x2) · odd justa</h2><div class="x12">` +
     x12.map(([id, nome, p]) => `<div><small>${nome}</small><b>${odd(p, 1 - p)}</b><small>chance ${f1(p * 100)}%</small></div>`).join("") +
-    `</div><small style="color:var(--mut)">Gols esperados: ${C} ${f1(P.pc.mu)} · ${F} ${f1(P.pf.mu)}. Vale o tempo normal.${poucos < 8 ? ` <span style='color:#fbbf24'>Amostra pequena (${poucos} jogos).</span>` : ""}</small></div>` +
+    `</div><small style="color:var(--mut)">Gols esperados: ${C} ${f1(P.pc.mu)} · ${F} ${f1(P.pf.mu)}. Vale o tempo normal.${semForca(g)}${poucos < 8 ? ` <span style='color:#fbbf24'>Amostra pequena (${poucos} jogos).</span>` : ""}</small></div>` +
     tabelaOdd("Dupla chance", [linhaOdd(C + " ou empate (1X)", v + e), linhaOdd(F + " ou empate (X2)", d + e), linhaOdd(C + " ou " + F + " (12)", v + d)]) +
     tabelaOdd("Empate anula (empate devolve)", [linhaOdd(C, v, d), linhaOdd(F, d, v)]);
 }
@@ -316,6 +326,12 @@ function render() {
     const pr = lados.map(([t, o, casa]) => previsaoTime(D.times[t], D.times[o], casa, stat));
     mu = avg(pr.map(p => p.mu)) * pr.length; vr = avg(pr.map(p => p.vr)) * pr.length;
     nota = a.tipo === "jogo" ? `Esperado: ${g.casaNome} ${f1(pr[0].mu)} + ${g.foraNome} ${f1(pr[1].mu)}.` : `Adversário: ${perc(pr[0].fAdv)} · ${a.casa ? "em casa" : "fora"}: ${perc(pr[0].fMando)}.`;
+  }
+  // gols: mesma conta das tabelas e da aba Vitória
+  if (stat === "GOL") {
+    const [pc, pf] = golsEsperados(g), pr = a.tipo === "jogo" ? [pc, pf] : [a.casa ? pc : pf];
+    mu = pr.reduce((s, p) => s + p.mu, 0); vr = pr.reduce((s, p) => s + p.vr, 0);
+    nota = (a.tipo === "jogo" ? `Esperado: ${g.casaNome} ${f1(pc.mu)} + ${g.foraNome} ${f1(pf.mu)}.` : `Contra o ${a.adv.nome}, ${a.casa ? "em casa" : "fora"}.`) + semForca(g);
   }
   let c = odds(mu, vr, line);
   const ss = series(a);

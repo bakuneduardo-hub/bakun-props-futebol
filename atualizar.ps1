@@ -140,7 +140,7 @@ Write-Host "Historico: $($hist.Count) jogos ($novos novos)."
 
 # monta o data.js so com os times que tem jogo marcado
 $dias = "dom", "seg", "ter", "qua", "qui", "sex", ("s" + [char]0xE1 + "b")
-$jogos = @(); $querem = @{}
+$jogos = @(); $querem = @{}; $ids = @()
 foreach ($p in ($proximos | Sort-Object { ToUtc $_.ev.date })) {
   $comp = $p.ev.competitions[0]
   $c = $comp.competitors | Where-Object { $_.homeAway -eq "home" } | Select-Object -First 1
@@ -148,6 +148,7 @@ foreach ($p in ($proximos | Sort-Object { ToUtc $_.ev.date })) {
   $q = (ToUtc $p.ev.date).ToOffset([TimeSpan]::FromHours(-3))
   $jogos += [ordered]@{ liga = $p.liga; ts = $q.ToUnixTimeSeconds(); hora = $dias[[int]$q.DayOfWeek] + " " + $q.ToString("dd/MM HH:mm")
     casa = (Chave $p.liga $c.team.id); fora = (Chave $p.liga $f.team.id); casaNome = $c.team.displayName; foraNome = $f.team.displayName }
+  $ids += , @([string]$c.team.id, [string]$f.team.id)
   $querem[(Chave $p.liga $c.team.id)] = $true; $querem[(Chave $p.liga $f.team.id)] = $true
 }
 
@@ -196,6 +197,8 @@ foreach ($t in $times.Values) {
 Write-Host ("PRONTO: {0} jogos marcados, {1} times, {2} falhas de leitura." -f $jogos.Count, $times.Count, $falhas)
 # sem jogos ou leitura incompleta: mantem o arquivo anterior
 if ($jogos.Count -eq 0 -or $falhas -gt 0) { exit 1 }
+. (Join-Path $pasta "forca.ps1")
+Add-Forca $jogos $ids
 $agora = $agoraUtc.ToOffset([TimeSpan]::FromHours(-3)).ToString("dd/MM/yyyy HH:mm")
 $saida = [ordered]@{ atualizado = $agora; ligas = $medias; jogos = $jogos; times = $times }
 [IO.File]::WriteAllText((Join-Path $pasta "data.js"), "window.BAKUN = $($saida | ConvertTo-Json -Depth 7 -Compress);", $utf8)
